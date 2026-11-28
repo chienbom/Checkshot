@@ -3,6 +3,7 @@
 //! Usage:
 //!   checkshot-cli [--json | --csv] <file or folder>...
 
+use checkshot::engine::shutter_life::{self, Rated};
 use checkshot::{Report, Status, analyze_path, format_thousands, is_supported_extension};
 use std::path::{Path, PathBuf};
 
@@ -85,6 +86,23 @@ fn print_text(r: &Report) {
                     c.source
                 );
             }
+            let brand = r.brand.as_deref().unwrap_or("");
+            let model = r.model.as_deref().unwrap_or("");
+            match shutter_life::lookup(brand, model).map(|x| x.rated) {
+                Some(Rated::Cycles(n)) => {
+                    if let Some(w) = shutter_life::wear(r, n) {
+                        println!(
+                            "   Độ bền      : {} lần (công bố) · đã dùng {:.1}%",
+                            format_thousands(n),
+                            w.fraction * 100.0
+                        );
+                    }
+                }
+                Some(Rated::NoMechanicalShutter) => {
+                    println!("   Độ bền      : máy không có màn trập cơ")
+                }
+                None => {}
+            }
         }
         _ => println!("   Kết quả     : {}", r.message),
     }
@@ -134,13 +152,14 @@ fn print_json(reports: &[Report]) {
             })
             .collect();
         println!(
-            "  {{\"file\":\"{}\",\"format\":\"{}\",\"status\":\"{:?}\",\"make\":{},\"model\":{},\"serial\":{},\"firmware\":{},\"lens\":{},\"captured\":{},\"shutter_count\":{},\"counters\":[{}],\"message\":\"{}\"}}{}",
+            "  {{\"file\":\"{}\",\"format\":\"{}\",\"status\":\"{:?}\",\"make\":{},\"model\":{},\"serial\":{},\"internal_id\":{},\"firmware\":{},\"lens\":{},\"captured\":{},\"shutter_count\":{},\"counters\":[{}],\"message\":\"{}\"}}{}",
             esc(&r.path.to_string_lossy()),
             esc(&r.format),
             r.status,
             opt(&r.make),
             opt(&r.model),
             opt(&r.serial),
+            opt(&r.internal_id),
             opt(&r.firmware),
             opt(&r.lens),
             opt(&r.captured),

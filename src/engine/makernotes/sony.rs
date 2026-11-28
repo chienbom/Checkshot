@@ -102,6 +102,11 @@ fn tag_9050(f: &mut Findings, raw: &[u8], model: &str, software: &str) {
         model,
     ) {
         // ---- Tag9050a: SLT, ILCA, NEX and early ILCE --------------------
+        if re(r"^(SLT-|HV|ILCA-)", model) {
+            f.internal_id = internal_id(&d, 0x00f0, 5);
+        } else if !re(r"^(Lunar|NEX-(5N|7|VG20E))", model) {
+            f.internal_id = internal_id(&d, 0x007c, 4);
+        }
         let flash_fired = byte(0x0031) & 0x01 == 1;
         if let Some(v) = u24(0x0032).filter(|&v| v > 0) {
             f.push(
@@ -143,6 +148,7 @@ fn tag_9050(f: &mut Findings, raw: &[u8], model: &str, software: &str) {
         model,
     ) {
         // ---- Tag9050b: from mid-2015 ------------------------------------
+        f.internal_id = internal_id(&d, 0x0088, 6);
         let flash_ok = byte(0x0039) & 0x01 != 1;
         if let Some(v) = u24(0x003a).filter(|&v| v > 0) {
             f.push(
@@ -190,6 +196,11 @@ fn tag_9050(f: &mut Findings, raw: &[u8], model: &str, software: &str) {
         }
     } else if re(r"^(ILCE-(1\b|7M4|7RM5|7SM3)|ILME-FX3)", model) {
         // ---- Tag9050c: from mid-2020 ------------------------------------
+        if re(r"^(ILCE-(7M4|7RM5|7SM3)|ILME-FX3)", model) {
+            f.internal_id = internal_id(&d, 0x0088, 6);
+        } else if re(r"^(ILCE-1)", model) {
+            f.internal_id = internal_id(&d, 0x008a, 6);
+        }
         let flash_ok = byte(0x0039) & 0x01 != 1;
         if let Some(v) = u24(0x003a).filter(|&v| v > 0) {
             f.push(
@@ -207,6 +218,9 @@ fn tag_9050(f: &mut Findings, raw: &[u8], model: &str, software: &str) {
         || (re(r"^(ILCE-(1M2|7M5|7RM6))", model) && raw.starts_with(&[0, 0, 0, 0, 0]))
     {
         // ---- Tag9050d: 2023+ models ------------------------------------
+        if !re(r"^(ZV-E10M2)", model) {
+            f.internal_id = internal_id(&d, 0x0038, 6);
+        }
         if re(r"^(ILCE-(1M2|6700|7CM2|7CR|7M5|7RM6)|ILME-FX2)", model)
             && let Some(v) = u24(0x000a).filter(|&v| v > 0)
         {
@@ -224,6 +238,14 @@ fn tag_9050(f: &mut Findings, raw: &[u8], model: &str, software: &str) {
             );
         }
     }
+}
+
+fn internal_id(d: &[u8], off: usize, len: usize) -> Option<String> {
+    let b = d.get(off..off + len)?;
+    if b.iter().all(|&x| x == 0) {
+        return None;
+    }
+    Some(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
 fn secondary(f: &mut Findings, v: Option<u64>, src: &str) {

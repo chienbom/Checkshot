@@ -24,6 +24,9 @@ pub struct Palette {
     pub warn_soft: Color32,
     pub err: Color32,
     pub err_soft: Color32,
+    pub orange: Color32,
+    pub track: Color32,
+    pub grid: Color32,
 }
 
 impl Palette {
@@ -45,6 +48,9 @@ impl Palette {
             warn_soft: Color32::from_rgb(0xFE, 0xF3, 0xE2),
             err: Color32::from_rgb(0xC8, 0x2A, 0x2A),
             err_soft: Color32::from_rgb(0xFD, 0xEB, 0xEB),
+            orange: Color32::from_rgb(0xE0, 0x5A, 0x0F),
+            track: Color32::from_rgb(0xE9, 0xEC, 0xF1),
+            grid: Color32::from_rgb(0xEE, 0xF0, 0xF3),
         }
     }
 
@@ -66,6 +72,9 @@ impl Palette {
             warn_soft: Color32::from_rgb(0x33, 0x27, 0x13),
             err: Color32::from_rgb(0xFF, 0x7A, 0x7A),
             err_soft: Color32::from_rgb(0x38, 0x1A, 0x1C),
+            orange: Color32::from_rgb(0xFF, 0x8F, 0x4D),
+            track: Color32::from_rgb(0x26, 0x2B, 0x35),
+            grid: Color32::from_rgb(0x22, 0x26, 0x2E),
         }
     }
 

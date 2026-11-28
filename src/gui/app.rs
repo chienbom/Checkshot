@@ -1,29 +1,39 @@
-//! Main window.
+//! Main window: state, data handling and top-level layout.
 
 use super::theme::{self, Palette, bold, regular, semibold};
+use super::widgets::{self, dashed_round_rect, list_row, primary_button, status_colors};
+use checkshot::engine::history::History;
+use checkshot::engine::shutter_life::{self, Rated};
 use checkshot::{
-    Confidence, CounterKind, Report, SUPPORTED_EXTENSIONS, Status, analyze_path, format_thousands,
-    is_supported_extension, to_csv,
+    Report, SUPPORTED_EXTENSIONS, Status, analyze_path, format_thousands, is_supported_extension,
+    to_csv,
 };
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Frame, Id, LayerId, Layout, Margin, Order,
-    Pos2, Rect, RichText, Sense, Shape, Stroke, TextureHandle, ThemePreference, Vec2, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, Frame, Id, LayerId, Layout, Margin, Order, Rect,
+    RichText, Sense, Stroke, TextureHandle, ThemePreference, Vec2, pos2, vec2,
 };
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 const MAX_FOLDER_FILES: usize = 5000;
 
-struct Item {
-    id: u64,
-    path: PathBuf,
-    name: String,
-    report: Option<Report>,
+pub(super) struct Item {
+    pub id: u64,
+    pub path: PathBuf,
+    pub name: String,
+    pub report: Option<Report>,
 }
 
 struct Toast {
     text: String,
     until: f64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tab {
+    Check,
+    History,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -71,15 +81,32 @@ impl ThemeChoice {
     }
 }
 
+/// Rated shutter life resolved for one camera model.
+pub(super) struct RatedInfo {
+    pub rated: Rated,
+    /// Source URL (empty for user-entered values).
+    pub source: String,
+    pub user: bool,
+}
+
 pub struct CheckshotApp {
-    items: Vec<Item>,
-    selected: Option<u64>,
+    pub(super) items: Vec<Item>,
+    pub(super) selected: Option<u64>,
     next_id: u64,
     tx: Sender<(u64, Report)>,
     rx: Receiver<(u64, Report)>,
     theme: ThemeChoice,
     toast: Option<Toast>,
     icon: Option<TextureHandle>,
+    pub(super) tab: Tab,
+    pub(super) history: History,
+    history_path: Option<PathBuf>,
+    pub(super) history_selected: Option<String>,
+    pub(super) confirm_delete: Option<String>,
+    /// User-entered rated shutter life, keyed by `rated_key()`.
+    pub(super) rated_overrides: BTreeMap<String, u64>,
+    /// Rated-life editor: (key, text being typed).
+    pub(super) rated_edit: Option<(String, String)>,
 }
 
 impl CheckshotApp {
@@ -92,6 +119,17 @@ impl CheckshotApp {
             .map(|s| ThemeChoice::from_key(&s))
             .unwrap_or(ThemeChoice::System);
         theme.apply(&cc.egui_ctx);
+        let rated_overrides = cc
+            .storage
+            .and_then(|s| s.get_string("rated_overrides"))
+            .map(|s| parse_overrides(&s))
+            .unwrap_or_default();
+
+        let history_path = eframe::storage_dir("checkshot").map(|d| d.join("history.csv"));
+        let history = history_path
+            .as_deref()
+            .map(History::load)
+            .unwrap_or_default();
 
         let (tx, rx) = channel();
         let mut app = CheckshotApp {
@@ -103,6 +141,13 @@ impl CheckshotApp {
             theme,
             toast: None,
             icon: None,
+            tab: Tab::Check,
+            history,
+            history_path,
+            history_selected: None,
+            confirm_delete: None,
+            rated_overrides,
+            rated_edit: None,
         };
         if !initial.is_empty() {
             app.add_paths(&cc.egui_ctx, initial);
@@ -150,6 +195,7 @@ impl CheckshotApp {
             jobs.push((id, path));
         }
         self.selected = jobs.first().map(|j| j.0).or(self.selected);
+        self.tab = Tab::Check;
         self.spawn(ctx, jobs);
     }
 
@@ -168,14 +214,36 @@ impl CheckshotApp {
     }
 
     fn poll(&mut self) {
+        let mut changed = false;
         while let Ok((id, report)) = self.rx.try_recv() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            changed |= self.history.record(&report, now);
             if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
                 item.report = Some(report);
             }
         }
+        if changed {
+            self.save_history();
+        }
     }
 
-    fn recheck(&mut self, ctx: &egui::Context, id: u64) {
+    pub(super) fn save_history(&self) {
+        if let Some(p) = &self.history_path {
+            let _ = self.history.save(p);
+        }
+    }
+
+    pub(super) fn history_location(&self) -> String {
+        self.history_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "(không xác định)".into())
+    }
+
+    pub(super) fn recheck(&mut self, ctx: &egui::Context, id: u64) {
         if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
             item.report = None;
             let job = vec![(id, item.path.clone())];
@@ -204,33 +272,46 @@ impl CheckshotApp {
         }
     }
 
-    fn export_csv(&mut self, ctx: &egui::Context) {
-        let reports: Vec<&Report> = self
-            .items
-            .iter()
-            .filter_map(|i| i.report.as_ref())
-            .collect();
-        if reports.is_empty() {
-            return;
-        }
+    /// Save text as a UTF-8 CSV with BOM (so Excel shows Vietnamese correctly).
+    pub(super) fn save_csv(&mut self, ctx: &egui::Context, default_name: &str, csv: String) {
         let Some(path) = rfd::FileDialog::new()
-            .set_title("Xuất kết quả ra CSV")
-            .set_file_name("checkshot-ket-qua.csv")
+            .set_title("Lưu file CSV")
+            .set_file_name(default_name)
             .add_filter("CSV (Excel)", &["csv"])
             .save_file()
         else {
             return;
         };
-        // UTF-8 BOM so that Excel shows Vietnamese characters correctly.
         let mut data = vec![0xEF, 0xBB, 0xBF];
-        data.extend_from_slice(to_csv(reports).as_bytes());
+        data.extend_from_slice(csv.as_bytes());
         match std::fs::write(&path, data) {
-            Ok(()) => self.show_toast(ctx, &format!("Đã xuất CSV: {}", path.display())),
-            Err(e) => self.show_toast(ctx, &format!("Không ghi được file CSV: {e}")),
+            Ok(()) => self.show_toast(ctx, &format!("Đã lưu: {}", path.display())),
+            Err(e) => self.show_toast(ctx, &format!("Không ghi được file: {e}")),
         }
     }
 
-    fn show_toast(&mut self, ctx: &egui::Context, text: &str) {
+    fn export_csv(&mut self, ctx: &egui::Context) {
+        match self.tab {
+            Tab::Check => {
+                let reports: Vec<&Report> = self
+                    .items
+                    .iter()
+                    .filter_map(|i| i.report.as_ref())
+                    .collect();
+                if reports.is_empty() {
+                    return;
+                }
+                let csv = to_csv(reports);
+                self.save_csv(ctx, "checkshot-ket-qua.csv", csv);
+            }
+            Tab::History => {
+                let csv = self.history.export_csv(None);
+                self.save_csv(ctx, "checkshot-lich-su.csv", csv);
+            }
+        }
+    }
+
+    pub(super) fn show_toast(&mut self, ctx: &egui::Context, text: &str) {
         let now = ctx.input(|i| i.time);
         self.toast = Some(Toast {
             text: text.to_string(),
@@ -238,6 +319,48 @@ impl CheckshotApp {
         });
         ctx.request_repaint();
     }
+
+    // ------------------------------------------------------------------
+    // Rated shutter life
+    // ------------------------------------------------------------------
+
+    pub(super) fn rated_key(brand: &str, model: &str) -> String {
+        format!(
+            "{}|{}",
+            brand.to_lowercase(),
+            shutter_life::normalize_model(model)
+        )
+    }
+
+    pub(super) fn rated_for(&self, brand: &str, model: &str) -> Option<RatedInfo> {
+        if let Some(&v) = self.rated_overrides.get(&Self::rated_key(brand, model)) {
+            return Some(RatedInfo {
+                rated: Rated::Cycles(v),
+                source: String::new(),
+                user: true,
+            });
+        }
+        shutter_life::lookup(brand, model).map(|r| RatedInfo {
+            rated: r.rated,
+            source: r.source.to_string(),
+            user: false,
+        })
+    }
+
+    pub(super) fn set_override(&mut self, key: String, value: Option<u64>) {
+        match value {
+            Some(v) if v > 0 => {
+                self.rated_overrides.insert(key, v);
+            }
+            _ => {
+                self.rated_overrides.remove(&key);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Input
+    // ------------------------------------------------------------------
 
     fn handle_input(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| {
@@ -251,6 +374,10 @@ impl CheckshotApp {
         if !dropped.is_empty() {
             self.add_paths(ctx, dropped);
         }
+        // Keyboard shortcuts are ignored while typing in a text field.
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
         let (open, del, up, down) = ctx.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::O),
@@ -261,6 +388,9 @@ impl CheckshotApp {
         });
         if open {
             self.open_dialog(ctx);
+        }
+        if self.tab != Tab::Check {
+            return;
         }
         if del && let Some(id) = self.selected {
             self.remove(id);
@@ -299,6 +429,7 @@ impl CheckshotApp {
     fn top_bar(&mut self, ui: &mut egui::Ui, pal: Palette) {
         let ctx = ui.ctx().clone();
         let icon = self.icon_texture(&ctx);
+        let cameras = self.history.cameras().len();
         egui::Panel::top("top-bar")
             .frame(
                 Frame::new()
@@ -315,11 +446,36 @@ impl CheckshotApp {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.label(RichText::new("Checkshot").font(bold(17.0)).color(pal.text));
                         ui.label(
-                            RichText::new("Kiểm tra số lần chụp (shutter count) của máy ảnh")
+                            RichText::new("Số lần chụp & độ bền màn trập")
                                 .size(12.0)
                                 .color(pal.text_muted),
                         );
                     });
+                    ui.add_space(18.0);
+                    let history_label = if cameras > 0 {
+                        format!("Lịch sử máy ảnh · {cameras}")
+                    } else {
+                        "Lịch sử máy ảnh".to_string()
+                    };
+                    let current = if self.tab == Tab::Check { 0 } else { 1 };
+                    if let Some(i) =
+                        widgets::segmented(ui, pal, &["Kiểm tra", &history_label], current)
+                    {
+                        self.tab = if i == 0 { Tab::Check } else { Tab::History };
+                        self.confirm_delete = None;
+                        if self.tab == Tab::History {
+                            // Show the camera of the file currently selected.
+                            let key = self
+                                .selected
+                                .and_then(|id| self.items.iter().find(|it| it.id == id))
+                                .and_then(|it| it.report.as_ref())
+                                .and_then(|r| checkshot::engine::history::reading_from_report(r, 0))
+                                .map(|x| x.camera_key);
+                            if key.is_some() {
+                                self.history_selected = key;
+                            }
+                        }
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .add(egui::Button::new(
@@ -331,12 +487,13 @@ impl CheckshotApp {
                             self.theme = self.theme.next();
                             self.theme.apply(&ctx);
                         }
-                        let has_results = self.items.iter().any(|i| i.report.is_some());
+                        let can_export = match self.tab {
+                            Tab::Check => self.items.iter().any(|i| i.report.is_some()),
+                            Tab::History => !self.history.readings.is_empty(),
+                        };
                         if ui
-                            .add_enabled(has_results, egui::Button::new("⬇ Xuất CSV"))
-                            .on_hover_text(
-                                "Lưu kết quả của tất cả file ra file CSV (mở bằng Excel)",
-                            )
+                            .add_enabled(can_export, egui::Button::new("⬇ Xuất CSV"))
+                            .on_hover_text("Lưu kết quả ra file CSV (mở bằng Excel)")
                             .clicked()
                         {
                             self.export_csv(&ctx);
@@ -370,14 +527,22 @@ impl CheckshotApp {
             .show_separator_line(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let text = if total == 0 {
-                        "Sẵn sàng — kéo & thả file RAW/JPEG hoặc thư mục vào cửa sổ".to_string()
-                    } else {
-                        let mut t = format!("{total} file · {found} đọc được số lần chụp");
-                        if pending > 0 {
-                            t += &format!(" · đang đọc {pending}");
+                    let text = match self.tab {
+                        Tab::History => format!(
+                            "{} máy ảnh · {} lần kiểm tra đã lưu",
+                            self.history.cameras().len(),
+                            self.history.readings.len()
+                        ),
+                        Tab::Check if total == 0 => {
+                            "Sẵn sàng — kéo & thả file RAW/JPEG hoặc thư mục vào cửa sổ".to_string()
                         }
-                        t
+                        Tab::Check => {
+                            let mut t = format!("{total} file · {found} đọc được số lần chụp");
+                            if pending > 0 {
+                                t += &format!(" · đang đọc {pending}");
+                            }
+                            t
+                        }
                     };
                     ui.label(RichText::new(text).size(12.0).color(pal.text_muted));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -395,25 +560,15 @@ impl CheckshotApp {
         let ctx = ui.ctx().clone();
         egui::Panel::left("file-list")
             .resizable(true)
-            .default_size(310.0)
-            .size_range(250.0..=460.0)
-            .frame(
-                Frame::new()
-                    .fill(pal.surface)
-                    .inner_margin(Margin {
-                        left: 10,
-                        right: 10,
-                        top: 12,
-                        bottom: 10,
-                    })
-                    .stroke(Stroke::new(1.0, pal.border)),
-            )
+            .default_size(300.0)
+            .size_range(240.0..=440.0)
+            .frame(side_frame(pal))
             .show_separator_line(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(format!("DANH SÁCH FILE  ·  {}", self.items.len()))
+                        RichText::new(format!("FILE ĐÃ KIỂM TRA  ·  {}", self.items.len()))
                             .font(semibold(11.5))
                             .color(pal.text_muted),
                     );
@@ -422,7 +577,7 @@ impl CheckshotApp {
                             .add(
                                 egui::Button::new(RichText::new("Xóa hết").size(12.0)).frame(false),
                             )
-                            .on_hover_text("Xóa toàn bộ danh sách")
+                            .on_hover_text("Xóa danh sách (không xóa lịch sử)")
                             .clicked()
                         {
                             self.items.clear();
@@ -435,22 +590,46 @@ impl CheckshotApp {
                 let mut clicked = None;
                 let mut remove = None;
                 let mut recheck = None;
-                let mut copy = None;
                 let bottom_h = 44.0;
                 egui::ScrollArea::vertical()
                     .max_height(ui.available_height() - bottom_h)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for item in &self.items {
-                            let resp = list_row(ui, pal, item, self.selected == Some(item.id));
+                            let (dot, _) = status_colors(pal, item.report.as_ref());
+                            let sub = match &item.report {
+                                None => "Đang đọc…".to_string(),
+                                Some(r) => r.camera_name().unwrap_or_else(|| r.format.clone()),
+                            };
+                            let value_text;
+                            let value = match &item.report {
+                                Some(r) => match r.shutter_count() {
+                                    Some(v) => {
+                                        value_text = format_thousands(v);
+                                        Some((value_text.as_str(), pal.text))
+                                    }
+                                    None if r.status == Status::NotAvailable => {
+                                        Some(("Không có", status_colors(pal, Some(r)).0))
+                                    }
+                                    None => Some(("Lỗi", pal.err)),
+                                },
+                                None => None,
+                            };
+                            let resp = list_row(
+                                ui,
+                                pal,
+                                self.selected == Some(item.id),
+                                dot,
+                                &item.name,
+                                &sub,
+                                value,
+                                item.report.is_none(),
+                            )
+                            .on_hover_text(item.path.to_string_lossy());
                             if resp.clicked() {
                                 clicked = Some(item.id);
                             }
                             resp.context_menu(|ui| {
-                                if ui.button("🗐  Sao chép kết quả").clicked() {
-                                    copy = item.report.as_ref().map(|r| r.summary_text());
-                                    ui.close();
-                                }
                                 if ui.button("⟳  Kiểm tra lại").clicked() {
                                     recheck = Some(item.id);
                                     ui.close();
@@ -471,10 +650,6 @@ impl CheckshotApp {
                 if let Some(id) = recheck {
                     self.recheck(&ctx, id);
                 }
-                if let Some(text) = copy {
-                    ctx.copy_text(text);
-                    self.show_toast(&ctx, "Đã sao chép kết quả vào clipboard");
-                }
                 ui.add_space(6.0);
                 let w = ui.available_width();
                 if ui
@@ -484,173 +659,6 @@ impl CheckshotApp {
                     self.open_dialog(&ctx);
                 }
             });
-    }
-
-    fn detail(&mut self, ui: &mut egui::Ui, pal: Palette) {
-        let ctx = ui.ctx().clone();
-        let Some(item) = self
-            .selected
-            .and_then(|id| self.items.iter().find(|i| i.id == id))
-        else {
-            ui.centered_and_justified(|ui| {
-                ui.label(RichText::new("Chọn một file trong danh sách").color(pal.text_muted));
-            });
-            return;
-        };
-        let id = item.id;
-        let Some(r) = &item.report else {
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.35);
-                ui.add(egui::Spinner::new().size(28.0));
-                ui.add_space(8.0);
-                ui.label(RichText::new(format!("Đang đọc {}…", item.name)).color(pal.text_muted));
-            });
-            return;
-        };
-        let mut action_copy = false;
-        let mut action_recheck = false;
-
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                // Keep clear of the scroll bar and limit line length on wide windows.
-                ui.set_max_width((ui.available_width() - 16.0).min(860.0));
-                // ---- Header ------------------------------------------------
-                ui.horizontal(|ui| {
-                    let title = r.camera_name().unwrap_or_else(|| r.file_name.clone());
-                    ui.label(RichText::new(title).font(bold(24.0)).color(pal.text));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        status_chip(ui, pal, r);
-                    });
-                });
-                let mut sub = vec![r.file_name.clone(), r.format.clone()];
-                if r.file_size > 0 {
-                    sub.push(human_size(r.file_size));
-                }
-                ui.label(RichText::new(sub.join("  ·  ")).color(pal.text_muted));
-                ui.add_space(14.0);
-
-                // ---- Hero --------------------------------------------------
-                card(pal).inner_margin(Margin::same(22)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    match &r.primary {
-                        Some(p) => hero_found(ui, pal, r, p),
-                        None => hero_missing(ui, pal, r),
-                    }
-                });
-                ui.add_space(12.0);
-
-                // ---- Counters ----------------------------------------------
-                if r.counters.len() > 1 {
-                    section_title(ui, pal, "CÁC BỘ ĐẾM TÌM THẤY TRONG FILE");
-                    card(pal).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        for (i, c) in r.counters.iter().enumerate() {
-                            if i > 0 {
-                                ui.separator();
-                            }
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 1.0;
-                                    ui.label(
-                                        RichText::new(&c.label)
-                                            .font(semibold(14.0))
-                                            .color(pal.text),
-                                    );
-                                    ui.label(
-                                        RichText::new(&c.source).size(12.0).color(pal.text_faint),
-                                    );
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(
-                                        RichText::new(format_thousands(c.value))
-                                            .font(semibold(18.0))
-                                            .color(pal.text),
-                                    );
-                                });
-                            });
-                        }
-                    });
-                    ui.add_space(12.0);
-                }
-
-                // ---- Camera info -------------------------------------------
-                section_title(ui, pal, "THÔNG TIN MÁY ẢNH & FILE");
-                card(pal).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    egui::Grid::new("info-grid")
-                        .num_columns(2)
-                        .spacing([24.0, 9.0])
-                        .min_col_width(130.0)
-                        .show(ui, |ui| {
-                            let mut row = |k: &str, v: Option<String>| {
-                                if let Some(v) = v.filter(|v| !v.is_empty()) {
-                                    ui.label(RichText::new(k).color(pal.text_muted));
-                                    ui.add(
-                                        egui::Label::new(RichText::new(v).color(pal.text)).wrap(),
-                                    );
-                                    ui.end_row();
-                                }
-                            };
-                            row("Hãng", r.brand.clone());
-                            row("Model", r.model.clone());
-                            row("Số serial thân máy", r.serial.clone());
-                            row("Firmware", r.firmware.clone());
-                            row("Ống kính", r.lens.clone());
-                            row("Ngày chụp", r.captured.clone());
-                            row("Chế độ màn trập", r.shutter_mode.clone());
-                            row("Định dạng file", Some(r.format.clone()));
-                            row("Đường dẫn", Some(r.path.to_string_lossy().into_owned()));
-                            row(
-                                "Nguồn dữ liệu",
-                                r.primary.as_ref().map(|p| p.source.clone()),
-                            );
-                            row("Thời gian đọc", Some(format!("{:.1} ms", r.elapsed_ms)));
-                        });
-                });
-                ui.add_space(12.0);
-
-                // ---- Notes -------------------------------------------------
-                if !r.notes.is_empty() {
-                    section_title(ui, pal, "LƯU Ý");
-                    Frame::new()
-                        .fill(pal.warn_soft)
-                        .corner_radius(CornerRadius::same(12))
-                        .inner_margin(Margin::symmetric(16, 12))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            for n in &r.notes {
-                                ui.horizontal_top(|ui| {
-                                    ui.label(RichText::new("•").color(pal.warn));
-                                    ui.add(
-                                        egui::Label::new(RichText::new(n).color(pal.text)).wrap(),
-                                    );
-                                });
-                            }
-                        });
-                    ui.add_space(12.0);
-                }
-
-                // ---- Actions -----------------------------------------------
-                ui.horizontal(|ui| {
-                    if ui.button("🗐  Sao chép kết quả").clicked() {
-                        action_copy = true;
-                    }
-                    if ui.button("⟳  Kiểm tra lại").clicked() {
-                        action_recheck = true;
-                    }
-                });
-                ui.add_space(16.0);
-            });
-
-        if action_copy {
-            let text = r.summary_text();
-            ctx.copy_text(text);
-            self.show_toast(&ctx, "Đã sao chép kết quả vào clipboard");
-        }
-        if action_recheck {
-            self.recheck(&ctx, id);
-        }
     }
 
     fn empty_state(&mut self, ui: &mut egui::Ui, pal: Palette) {
@@ -704,12 +712,11 @@ impl CheckshotApp {
         painter.text(
             pos2(zone.center().x, y),
             Align2::CENTER_TOP,
-            "File RAW hoặc JPEG gốc từ thẻ nhớ · có thể thả nhiều file hoặc cả thư mục",
+            "Chụp 1 tấm mới rồi thả file gốc (RAW/JPEG) để biết số shutter hiện tại",
             regular(13.5),
             pal.text_muted,
         );
         y += 34.0;
-        // "Chọn file" pseudo-button (the whole zone is clickable).
         let btn = Rect::from_center_size(pos2(zone.center().x, y + 18.0), vec2(150.0, 36.0));
         painter.rect_filled(btn, CornerRadius::same(9), pal.accent);
         painter.text(
@@ -735,7 +742,6 @@ impl CheckshotApp {
             self.open_dialog(&ctx);
         }
 
-        // Supported brands under the zone.
         let below = zone.bottom() + 16.0;
         if below + 40.0 < avail.bottom() {
             painter.text(
@@ -815,19 +821,23 @@ impl eframe::App for CheckshotApp {
 
         self.top_bar(ui, pal);
         self.status_bar(ui, pal);
-        if self.items.is_empty() {
-            egui::CentralPanel::default()
-                .frame(Frame::new().fill(pal.bg))
-                .show(ui, |ui| self.empty_state(ui, pal));
-        } else {
-            self.file_list(ui, pal);
-            egui::CentralPanel::default()
-                .frame(
-                    Frame::new()
-                        .fill(pal.bg)
-                        .inner_margin(Margin::symmetric(28, 22)),
-                )
-                .show(ui, |ui| self.detail(ui, pal));
+        match self.tab {
+            Tab::Check if self.items.is_empty() => {
+                egui::CentralPanel::default()
+                    .frame(Frame::new().fill(pal.bg))
+                    .show(ui, |ui| self.empty_state(ui, pal));
+            }
+            Tab::Check => {
+                self.file_list(ui, pal);
+                egui::CentralPanel::default()
+                    .frame(
+                        Frame::new()
+                            .fill(pal.bg)
+                            .inner_margin(Margin::symmetric(28, 22)),
+                    )
+                    .show(ui, |ui| self.check_view(ui, pal));
+            }
+            Tab::History => self.history_tab(ui, pal),
         }
         self.drop_overlay(&ctx, pal);
         self.toast_ui(&ctx, pal);
@@ -835,279 +845,37 @@ impl eframe::App for CheckshotApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string("theme", self.theme.key().to_string());
+        let overrides: Vec<String> = self
+            .rated_overrides
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        storage.set_string("rated_overrides", overrides.join("\n"));
     }
 }
 
-// ----------------------------------------------------------------------
-// Widgets
-// ----------------------------------------------------------------------
-
-fn card(pal: Palette) -> Frame {
+pub(super) fn side_frame(pal: Palette) -> Frame {
     Frame::new()
         .fill(pal.surface)
+        .inner_margin(Margin {
+            left: 10,
+            right: 10,
+            top: 12,
+            bottom: 10,
+        })
         .stroke(Stroke::new(1.0, pal.border))
-        .corner_radius(CornerRadius::same(14))
-        .inner_margin(Margin::symmetric(18, 14))
 }
 
-fn section_title(ui: &mut egui::Ui, pal: Palette, text: &str) {
-    ui.label(
-        RichText::new(text)
-            .font(semibold(11.5))
-            .color(pal.text_muted),
-    );
-    ui.add_space(2.0);
+fn parse_overrides(s: &str) -> BTreeMap<String, u64> {
+    s.lines()
+        .filter_map(|l| {
+            let (k, v) = l.rsplit_once('=')?;
+            Some((k.to_string(), v.trim().parse().ok()?))
+        })
+        .collect()
 }
 
-fn primary_button(ui: &mut egui::Ui, pal: Palette, text: &str) -> egui::Response {
-    ui.add(
-        egui::Button::new(
-            RichText::new(text)
-                .font(semibold(14.0))
-                .color(pal.on_accent),
-        )
-        .fill(pal.accent)
-        .stroke(Stroke::NONE),
-    )
-}
-
-fn status_colors(pal: Palette, r: Option<&Report>) -> (Color32, Color32) {
-    match r.map(|r| r.status) {
-        Some(Status::Found) => (pal.ok, pal.ok_soft),
-        Some(Status::NotAvailable) => (pal.warn, pal.warn_soft),
-        Some(Status::Unsupported | Status::Error) => (pal.err, pal.err_soft),
-        None => (pal.text_muted, pal.surface_alt),
-    }
-}
-
-fn chip(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) {
-    Frame::new()
-        .fill(bg)
-        .corner_radius(CornerRadius::same(255))
-        .inner_margin(Margin::symmetric(10, 4))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).font(semibold(12.0)).color(fg));
-        });
-}
-
-fn status_chip(ui: &mut egui::Ui, pal: Palette, r: &Report) {
-    let (fg, bg) = status_colors(pal, Some(r));
-    let icon = match r.status {
-        Status::Found => "✔",
-        Status::NotAvailable => "ℹ",
-        _ => "✖",
-    };
-    chip(ui, &format!("{icon}  {}", r.status_label()), fg, bg);
-}
-
-fn hero_found(ui: &mut egui::Ui, pal: Palette, r: &Report, p: &checkshot::Counter) {
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let caption = match p.kind {
-                CounterKind::Mechanical => "SỐ LẦN CHỤP (MÀN TRẬP CƠ)",
-                CounterKind::ImageCount => "SỐ ẢNH ĐÃ CHỤP",
-                _ => "SỐ LẦN CHỤP",
-            };
-            ui.label(
-                RichText::new(caption)
-                    .font(semibold(12.0))
-                    .color(pal.text_muted),
-            );
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format_thousands(p.value))
-                        .font(bold(56.0))
-                        .color(pal.accent),
-                );
-                ui.add_space(4.0);
-                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                    ui.add_space(12.0);
-                    ui.label(
-                        RichText::new("lần")
-                            .font(semibold(18.0))
-                            .color(pal.text_muted),
-                    );
-                });
-            });
-            ui.label(RichText::new(&p.label).color(pal.text));
-            ui.add_space(6.0);
-            let (text, fg, bg) = match p.confidence {
-                Confidence::High => ("Độ tin cậy: Cao", pal.ok, pal.ok_soft),
-                Confidence::Medium => ("Độ tin cậy: Trung bình", pal.warn, pal.warn_soft),
-                Confidence::Low => ("Độ tin cậy: Thấp – chỉ tham khảo", pal.err, pal.err_soft),
-            };
-            chip(ui, text, fg, bg);
-        });
-        // Secondary stats on the right (e.g. mechanical shutter count).
-        let others: Vec<_> = r
-            .counters
-            .iter()
-            .filter(|c| c.source != p.source && c.kind != CounterKind::Secondary)
-            .collect();
-        if !others.is_empty() {
-            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                ui.vertical(|ui| {
-                    for c in others.iter().take(2) {
-                        Frame::new()
-                            .fill(pal.surface_alt)
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(Margin::symmetric(14, 10))
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                ui.label(RichText::new(&c.label).size(12.0).color(pal.text_muted));
-                                ui.label(
-                                    RichText::new(format_thousands(c.value))
-                                        .font(bold(24.0))
-                                        .color(pal.text),
-                                );
-                            });
-                        ui.add_space(6.0);
-                    }
-                });
-            });
-        }
-    });
-}
-
-fn hero_missing(ui: &mut egui::Ui, pal: Palette, r: &Report) {
-    let (fg, _) = status_colors(pal, Some(r));
-    let title = match r.status {
-        Status::NotAvailable => "Không có số lần chụp trong file này",
-        Status::Unsupported => "Định dạng file không được hỗ trợ",
-        _ => "Không đọc được file",
-    };
-    ui.horizontal_top(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
-        ui.painter()
-            .circle_filled(rect.center(), 20.0, status_colors(pal, Some(r)).1);
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            if r.status == Status::NotAvailable {
-                "ℹ"
-            } else {
-                "!"
-            },
-            bold(20.0),
-            fg,
-        );
-        ui.add_space(6.0);
-        ui.vertical(|ui| {
-            ui.label(RichText::new(title).font(semibold(17.0)).color(pal.text));
-            ui.add_space(2.0);
-            ui.add(egui::Label::new(RichText::new(&r.message).color(pal.text_muted)).wrap());
-        });
-    });
-}
-
-fn list_row(ui: &mut egui::Ui, pal: Palette, item: &Item, selected: bool) -> egui::Response {
-    let width = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 54.0), Sense::click());
-    let painter = ui.painter_at(rect);
-    let bg = if selected {
-        pal.accent_soft
-    } else if resp.hovered() {
-        pal.surface_alt
-    } else {
-        Color32::TRANSPARENT
-    };
-    painter.rect_filled(rect, CornerRadius::same(10), bg);
-    if selected {
-        let bar = Rect::from_min_size(
-            rect.left_top() + vec2(0.0, 12.0),
-            vec2(3.0, rect.height() - 24.0),
-        );
-        painter.rect_filled(bar, CornerRadius::same(2), pal.accent);
-    }
-
-    // Right side: value / spinner / status.
-    let right_w = 92.0;
-    let value_pos = pos2(rect.right() - 12.0, rect.center().y);
-    match &item.report {
-        None => {
-            let spin = Rect::from_center_size(
-                pos2(rect.right() - 22.0, rect.center().y),
-                Vec2::splat(16.0),
-            );
-            ui.put(spin, egui::Spinner::new().size(16.0));
-        }
-        Some(r) => match r.shutter_count() {
-            Some(v) => {
-                painter.text(
-                    value_pos,
-                    Align2::RIGHT_CENTER,
-                    format_thousands(v),
-                    semibold(16.0),
-                    pal.text,
-                );
-            }
-            None => {
-                let (fg, _) = status_colors(pal, Some(r));
-                let t = if r.status == Status::NotAvailable {
-                    "Không có"
-                } else {
-                    "Lỗi"
-                };
-                painter.text(value_pos, Align2::RIGHT_CENTER, t, regular(12.5), fg);
-            }
-        },
-    }
-
-    // Left side: status dot, file name and camera.
-    let (dot, _) = status_colors(pal, item.report.as_ref());
-    painter.circle_filled(pos2(rect.left() + 16.0, rect.top() + 19.0), 4.0, dot);
-    let text_left = rect.left() + 28.0;
-    let max_w = (rect.width() - 28.0 - right_w).max(40.0);
-    let name = truncated(&painter, &item.name, semibold(13.5), pal.text, max_w);
-    painter.galley(pos2(text_left, rect.top() + 9.0), name, pal.text);
-    let sub = match &item.report {
-        None => "Đang đọc…".to_string(),
-        Some(r) => r.camera_name().unwrap_or_else(|| r.format.clone()),
-    };
-    let sub = truncated(&painter, &sub, regular(12.0), pal.text_muted, max_w);
-    painter.galley(pos2(text_left, rect.top() + 29.0), sub, pal.text_muted);
-    resp.on_hover_text(item.path.to_string_lossy())
-}
-
-fn truncated(
-    painter: &egui::Painter,
-    text: &str,
-    font: FontId,
-    color: Color32,
-    max_width: f32,
-) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
-    job.wrap = egui::text::TextWrapping {
-        max_width,
-        max_rows: 1,
-        break_anywhere: true,
-        overflow_character: Some('…'),
-    };
-    painter.layout_job(job)
-}
-
-fn dashed_round_rect(painter: &egui::Painter, rect: Rect, radius: f32, stroke: Stroke) {
-    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
-    let mut pts: Vec<Pos2> = Vec::new();
-    let corners = [
-        (pos2(rect.right() - r, rect.top() + r), -90.0f32),
-        (pos2(rect.right() - r, rect.bottom() - r), 0.0),
-        (pos2(rect.left() + r, rect.bottom() - r), 90.0),
-        (pos2(rect.left() + r, rect.top() + r), 180.0),
-    ];
-    pts.push(pos2(rect.left() + r, rect.top()));
-    for (c, start) in corners {
-        for i in 0..=10 {
-            let a = (start + 9.0 * i as f32).to_radians();
-            pts.push(c + vec2(a.cos(), a.sin()) * r);
-        }
-    }
-    pts.push(pos2(rect.left() + r, rect.top()));
-    painter.extend(Shape::dashed_line(&pts, stroke, 7.0, 5.0));
-}
-
-fn human_size(bytes: u64) -> String {
+pub(super) fn human_size(bytes: u64) -> String {
     let b = bytes as f64;
     if b >= 1024.0 * 1024.0 * 1024.0 {
         format!("{:.2} GB", b / 1024.0 / 1024.0 / 1024.0)

@@ -29,6 +29,9 @@ pub struct CameraCtx<'s> {
 pub struct Findings {
     pub counters: Vec<Counter>,
     pub serial: Option<String>,
+    /// Maker-internal body identifier (e.g. Sony InternalSerialNumber), used
+    /// to tell bodies apart when no serial number is written.
+    pub internal_id: Option<String>,
     pub firmware: Option<String>,
     pub lens: Option<String>,
     pub shutter_mode: Option<String>,

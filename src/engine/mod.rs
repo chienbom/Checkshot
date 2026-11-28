@@ -2,8 +2,10 @@
 
 pub mod bytes;
 pub mod container;
+pub mod history;
 pub mod makernotes;
 pub mod report;
+pub mod shutter_life;
 pub mod tiff;
 
 use container::{FileKind, Meta};
@@ -113,6 +115,7 @@ fn fill(r: &mut Report, _data: &[u8], meta: &Meta<'_>) {
     r.make = meta.make.clone();
     r.model = meta.model.clone();
     r.captured = meta.datetime.as_deref().map(pretty_date);
+    r.captured_iso = meta.datetime.as_deref().and_then(history::exif_to_iso);
 
     let make = meta.make.as_deref().unwrap_or("");
     let model = meta.model.as_deref().unwrap_or("");
@@ -162,6 +165,7 @@ fn fill(r: &mut Report, _data: &[u8], meta: &Meta<'_>) {
 
     // ---- descriptive fields -------------------------------------------
     r.serial = meta.body_serial.clone().or(findings.serial.clone());
+    r.internal_id = findings.internal_id.clone();
     r.firmware = findings.firmware.clone().or(meta.software.clone());
     r.lens = lens_name(meta).or(findings.lens.clone());
     r.shutter_mode = findings.shutter_mode.clone();

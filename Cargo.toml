@@ -7,7 +7,7 @@ rust-version = "1.95"
 default-run = "checkshot"
 
 [dependencies]
-eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "persistence", "wayland", "wgpu", "x11"] }
+eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "persistence", "wayland", "wgpu", "x11"] }
 egui = { version = "0.37", default-features = false, features = ["monochrome_emoji_fonts"] }
 memmap2 = "0.9.12"
 regex = "1.13.2"

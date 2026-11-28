@@ -61,9 +61,13 @@ pub struct Report {
     pub make: Option<String>,
     pub model: Option<String>,
     pub serial: Option<String>,
+    /// Maker-internal body identifier (when no serial is available).
+    pub internal_id: Option<String>,
     pub firmware: Option<String>,
     pub lens: Option<String>,
     pub captured: Option<String>,
+    /// Capture date as "YYYY-MM-DD HH:MM:SS" (for sorting / history).
+    pub captured_iso: Option<String>,
     pub shutter_mode: Option<String>,
     /// The main shutter counter (also present in `counters`).
     pub primary: Option<Counter>,
@@ -92,9 +96,11 @@ impl Report {
             make: None,
             model: None,
             serial: None,
+            internal_id: None,
             firmware: None,
             lens: None,
             captured: None,
+            captured_iso: None,
             shutter_mode: None,
             primary: None,
             counters: Vec::new(),

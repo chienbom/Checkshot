@@ -11,7 +11,9 @@ Viết bằng Rust, giao diện tiếng Việt, kéo & thả file để kiểm t
 - Đọc **số lần chụp** từ dữ liệu MakerNote của hãng, kèm **nguồn dữ liệu** (tag/offset cụ thể) để dễ đối chiếu.
 - Với máy có màn trập điện tử, hiển thị riêng **tổng số lần chụp** và **số lần chụp màn trập cơ** (khi file có lưu).
 - Hiện thông tin máy: model, **số serial thân máy**, firmware, ống kính, ngày chụp.
-- **Xuất CSV** (mở bằng Excel, giữ đúng tiếng Việt), **sao chép kết quả** vào clipboard.
+- **Đồng hồ hao mòn màn trập**: so số lần chụp với **độ bền màn trập do hãng công bố**, hiển thị % đã dùng, số lần còn lại và trạng thái (tốt / qua nửa độ bền / gần hết / vượt độ bền). Dùng bộ đếm **màn trập cơ** khi file có lưu. Model chưa có dữ liệu thì có thể tự nhập độ bền.
+- **Lịch sử theo từng thân máy** (theo số serial; máy Sony dùng mã nội bộ): mỗi lần kiểm tra được lưu tự động, có **biểu đồ** số lần chụp theo ngày chụp, **mức sử dụng trung bình/ngày** và **dự báo** thời điểm đạt độ bền công bố.
+- **Sao chép báo cáo** (số shutter, % hao mòn, dự báo) để gửi khi mua bán máy; **xuất CSV** kết quả và lịch sử (mở bằng Excel, giữ đúng tiếng Việt).
 - Giao diện sáng/tối, font **Be Vietnam Pro** hiển thị tiếng Việt chuẩn.
 - Đọc rất nhanh (vài mili-giây mỗi file): chỉ đọc phần metadata, không đọc toàn bộ ảnh.
 - Có thêm công cụ dòng lệnh `checkshot-cli` để kiểm tra hàng loạt (xuất text/JSON/CSV).
@@ -34,6 +36,8 @@ Viết bằng Rust, giao diện tiếng Việt, kéo & thả file để kiểm t
 1. Mở `checkshot.exe` (Windows) / `Checkshot.app` (macOS) / `checkshot` (Linux).
 2. Kéo & thả **file ảnh mới nhất** chụp từ máy cần kiểm tra vào cửa sổ.
 3. Đọc kết quả: con số lớn là số lần chụp **tại thời điểm chụp tấm ảnh đó**.
+
+Tab **Lịch sử máy ảnh** hiển thị các máy đã kiểm tra, biểu đồ và dự báo. Dữ liệu lịch sử lưu trong `%APPDATA%\checkshot\data\history.csv` (Windows), `~/Library/Application Support/checkshot/` (macOS) hoặc `~/.local/share/checkshot/` (Linux).
 
 Mẹo:
 - Muốn biết số shutter hiện tại của máy: **chụp 1 tấm mới** rồi kiểm tra file đó.
