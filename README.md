@@ -3,7 +3,9 @@
 **Phần mềm kiểm tra số lần chụp (shutter count) của máy ảnh từ file RAW/JPEG.**
 Viết bằng Rust, giao diện tiếng Việt, kéo & thả file để kiểm tra. Chạy trên Windows, macOS và Linux; không cần cài đặt, không cần Internet.
 
-![Checkshot](docs/screenshot-light.png)
+![Checkshot – kiểm tra](docs/screenshot-light.png)
+
+![Checkshot – lịch sử máy ảnh](docs/screenshot-history.png)
 
 ## Tính năng
 
@@ -74,6 +76,17 @@ cargo test
 # Kiểm thử chống lỗi với thư mục file RAW thật (tùy chọn):
 CHECKSHOT_SAMPLES=/duong/dan/thu-muc-raw cargo test --release -- --ignored
 ```
+
+## Độ bền màn trập (độ hao mòn)
+
+Phần trăm hao mòn = số lần chụp ÷ **độ bền màn trập do hãng công bố**. Bảng dữ liệu tích hợp sẵn ~95 model (`src/engine/shutter_life_data.rs`); **mỗi giá trị đều kèm link nguồn** (trang sản phẩm, thông cáo báo chí, catalogue của hãng hoặc trang thông số uy tín trích từ hãng) và hiện ngay trong phần mềm.
+
+- Có dữ liệu: Nikon D3/D4/D5/D6, D700–D850, D500, D7000–D7500, Z 6, Z 7…; Canon 1D X các đời, 5D các đời, 6D, 7D, 80D/90D, EOS R, R1, R3, R5, R5 II, R6, R6 II, R6 III, R7…; Sony A1, A9/A9 II, A7R II–A7R V, A6400–A6700, A99 II; Fujifilm X-T2/X-T4/X-T5, X-H2/X-H2S, X-Pro2, GFX; Pentax K-1, K-3 các đời, KP, K-5.
+- Nikon Z 8/Z 9, Sony A9 III: **không có màn trập cơ** — phần mềm báo rõ, không tính % hao mòn.
+- Model mà hãng **không công bố** (vd. Sony A7 III/A7 IV, Nikon Z 6II/Z 5, Canon RP/R8/R10…): phần mềm không tự đoán; bạn có thể bấm **Nhập độ bền…** để tự điền.
+- Với máy có bộ đếm màn trập cơ riêng (Nikon đời mới, Sony 2023+), % hao mòn được tính trên **số lần màn trập cơ**.
+
+> Độ bền công bố là con số thử nghiệm trung bình của hãng, không phải giới hạn chắc chắn.
 
 ## Độ chính xác
 

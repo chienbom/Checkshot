@@ -135,7 +135,13 @@ pub fn wear_gauge(
             Stroke::new(1.0, pal.text_faint),
         );
     }
-    let big = (diameter * 0.2).clamp(22.0, 48.0);
+    // Smaller digits for long numbers so they stay inside the ring.
+    let scale = if value.chars().count() > 6 {
+        0.165
+    } else {
+        0.2
+    };
+    let big = (diameter * scale).clamp(20.0, 48.0);
     p.text(
         c - vec2(0.0, big * 0.18),
         Align2::CENTER_CENTER,
