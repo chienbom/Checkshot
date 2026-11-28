@@ -23,11 +23,11 @@ pub struct Entry {
 impl Entry {
     pub fn type_size(typ: u16) -> Option<usize> {
         Some(match typ {
-            1 | 2 | 6 | 7 => 1,  // BYTE, ASCII, SBYTE, UNDEFINED
-            3 | 8 => 2,          // SHORT, SSHORT
+            1 | 2 | 6 | 7 => 1,   // BYTE, ASCII, SBYTE, UNDEFINED
+            3 | 8 => 2,           // SHORT, SSHORT
             4 | 9 | 11 | 13 => 4, // LONG, SLONG, FLOAT, IFD
-            5 | 10 | 12 => 8,    // RATIONAL, SRATIONAL, DOUBLE
-            16..=18 => 8,        // LONG8, SLONG8, IFD8 (BigTIFF)
+            5 | 10 | 12 => 8,     // RATIONAL, SRATIONAL, DOUBLE
+            16..=18 => 8,         // LONG8, SLONG8, IFD8 (BigTIFF)
             _ => return None,
         })
     }
@@ -176,7 +176,10 @@ impl<'a> Tiff<'a> {
         if let Some(p) = self.value_pos(e) {
             for i in 0..e.count as usize {
                 let q = p + i * 8;
-                match (self.endian.u32(self.data, q), self.endian.u32(self.data, q + 4)) {
+                match (
+                    self.endian.u32(self.data, q),
+                    self.endian.u32(self.data, q + 4),
+                ) {
                     (Some(n), Some(d)) => out.push((n, d)),
                     _ => break,
                 }

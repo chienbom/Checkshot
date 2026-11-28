@@ -192,10 +192,16 @@ pub fn to_csv<'a>(reports: impl IntoIterator<Item = &'a Report>) -> String {
             q(r.lens.as_deref().unwrap_or("")),
             q(r.captured.as_deref().unwrap_or("")),
             r.shutter_count().map(|v| v.to_string()).unwrap_or_default(),
-            r.mechanical_count().map(|v| v.to_string()).unwrap_or_default(),
+            r.mechanical_count()
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
             q(r.status_label()),
             q(r.primary.as_ref().map(|c| c.source.as_str()).unwrap_or("")),
-            q(if r.status == Status::Found { "" } else { &r.message }),
+            q(if r.status == Status::Found {
+                ""
+            } else {
+                &r.message
+            }),
         ];
         out += &row.join(",");
         out.push('\n');
@@ -208,7 +214,7 @@ pub fn format_thousands(v: u64) -> String {
     let s = v.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push('.');
         }
         out.push(ch);

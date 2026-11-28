@@ -168,9 +168,13 @@ fn fill(r: &mut Report, _data: &[u8], meta: &Meta<'_>) {
     r.notes = findings.notes.clone();
     r.counters = findings.counters.clone();
 
-    r.primary = [CounterKind::Total, CounterKind::Mechanical, CounterKind::ImageCount]
-        .iter()
-        .find_map(|k| r.counters.iter().find(|c| c.kind == *k).cloned());
+    r.primary = [
+        CounterKind::Total,
+        CounterKind::Mechanical,
+        CounterKind::ImageCount,
+    ]
+    .iter()
+    .find_map(|k| r.counters.iter().find(|c| c.kind == *k).cloned());
 
     let brand_name = r.brand.clone().unwrap_or_else(|| "máy ảnh".into());
     if r.primary.is_some() {

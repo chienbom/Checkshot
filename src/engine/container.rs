@@ -145,7 +145,10 @@ pub fn sniff(data: &[u8], ext: &str) -> FileKind {
         if brand == b"crx " {
             return FileKind::Cr3;
         }
-        if matches!(brand, b"heic" | b"heix" | b"mif1" | b"msf1" | b"heim" | b"heis" | b"avif") {
+        if matches!(
+            brand,
+            b"heic" | b"heix" | b"mif1" | b"msf1" | b"heim" | b"heis" | b"avif"
+        ) {
             return FileKind::Heif;
         }
     }
@@ -234,7 +237,11 @@ fn read_tiff<'a>(data: &'a [u8], pos: usize, meta: &mut Meta<'a>) -> bool {
         return false;
     };
     read_ifd0(&tiff, &ifd0, meta);
-    if let Some(exif) = ifd0.get(0x8769).and_then(|e| tiff.uint(e)).and_then(|o| tiff.ifd(o as u32)) {
+    if let Some(exif) = ifd0
+        .get(0x8769)
+        .and_then(|e| tiff.uint(e))
+        .and_then(|o| tiff.ifd(o as u32))
+    {
         read_exif_ifd(&tiff, &exif, meta);
     }
     true
@@ -253,12 +260,11 @@ fn read_ifd0<'a>(tiff: &Tiff<'a>, ifd: &Ifd, meta: &mut Meta<'a>) {
     set_if_none(&mut meta.datetime, tiff.tag_string(ifd, 0x0132));
     // Some RAW files (e.g. DNG) store the body serial in IFD0.
     set_if_none(&mut meta.body_serial, tiff.tag_string(ifd, 0xc62f));
-    if meta.dng_makernote.is_none() {
-        if let Some(e) = ifd.get(0xc634) {
-            if let (Some(p), Some(len)) = (tiff.value_pos(e), e.byte_len()) {
-                meta.dng_makernote = dng_private_makernote(tiff.data, p, len);
-            }
-        }
+    if meta.dng_makernote.is_none()
+        && let Some(e) = ifd.get(0xc634)
+        && let (Some(p), Some(len)) = (tiff.value_pos(e), e.byte_len())
+    {
+        meta.dng_makernote = dng_private_makernote(tiff.data, p, len);
     }
 }
 
@@ -272,20 +278,18 @@ fn read_exif_ifd<'a>(tiff: &Tiff<'a>, ifd: &Ifd, meta: &mut Meta<'a>) {
     }
     set_if_none(&mut meta.lens_make, tiff.tag_string(ifd, 0xa433));
     set_if_none(&mut meta.lens_model, tiff.tag_string(ifd, 0xa434));
-    if meta.makernote.is_none() {
-        if let Some(e) = ifd.get(0x927c) {
-            if let (Some(p), Some(len)) = (tiff.value_pos(e), e.byte_len()) {
-                if len >= 8 {
-                    meta.makernote = Some(MakerNote {
-                        data: tiff.data,
-                        start: p,
-                        len,
-                        parent: *tiff,
-                        preset_ifd: None,
-                    });
-                }
-            }
-        }
+    if meta.makernote.is_none()
+        && let Some(e) = ifd.get(0x927c)
+        && let (Some(p), Some(len)) = (tiff.value_pos(e), e.byte_len())
+        && len >= 8
+    {
+        meta.makernote = Some(MakerNote {
+            data: tiff.data,
+            start: p,
+            len,
+            parent: *tiff,
+            preset_ifd: None,
+        });
     }
 }
 
@@ -364,10 +368,11 @@ fn read_jpeg<'a>(data: &'a [u8], start: usize, end: usize, meta: &mut Meta<'a>) 
             return false;
         }
         let content = pos + 4;
-        if marker == 0xe1 && slice(data, content, 6) == Some(b"Exif\0\0") {
-            if read_tiff(data, content + 6, meta) {
-                return true;
-            }
+        if marker == 0xe1
+            && slice(data, content, 6) == Some(b"Exif\0\0")
+            && read_tiff(data, content + 6, meta)
+        {
+            return true;
         }
         pos = pos + 2 + seg_len;
     }
@@ -380,7 +385,9 @@ fn boxes(data: &[u8], start: usize, end: usize) -> Vec<([u8; 4], usize, usize)> 
     let end = end.min(data.len());
     let mut pos = start;
     while pos + 8 <= end {
-        let Some(size32) = be_u32(data, pos) else { break };
+        let Some(size32) = be_u32(data, pos) else {
+            break;
+        };
         let typ: [u8; 4] = data[pos + 4..pos + 8].try_into().unwrap_or([0; 4]);
         let (header, size) = match size32 {
             0 => (8usize, (end - pos) as u64),
@@ -421,18 +428,18 @@ fn read_cr3<'a>(data: &'a [u8], meta: &mut Meta<'a>) -> Result<(), &'static str>
     for (typ, s, e) in boxes(data, canon.1 + 16, canon.2) {
         match &typ {
             b"CMT1" => {
-                if let Some((tiff, ifd_pos)) = Tiff::from_header(data, s) {
-                    if let Some(ifd) = tiff.ifd_at(ifd_pos) {
-                        read_ifd0(&tiff, &ifd, meta);
-                        found = true;
-                    }
+                if let Some((tiff, ifd_pos)) = Tiff::from_header(data, s)
+                    && let Some(ifd) = tiff.ifd_at(ifd_pos)
+                {
+                    read_ifd0(&tiff, &ifd, meta);
+                    found = true;
                 }
             }
             b"CMT2" => {
-                if let Some((tiff, ifd_pos)) = Tiff::from_header(data, s) {
-                    if let Some(ifd) = tiff.ifd_at(ifd_pos) {
-                        read_exif_ifd(&tiff, &ifd, meta);
-                    }
+                if let Some((tiff, ifd_pos)) = Tiff::from_header(data, s)
+                    && let Some(ifd) = tiff.ifd_at(ifd_pos)
+                {
+                    read_exif_ifd(&tiff, &ifd, meta);
                 }
             }
             b"CMT3" => {
@@ -479,14 +486,20 @@ fn ctmd_sample(data: &[u8], moov_start: usize, moov_end: usize) -> Option<(usize
         else {
             continue;
         };
-        let Some(stsd) = child(data, stbl, b"stsd") else { continue };
+        let Some(stsd) = child(data, stbl, b"stsd") else {
+            continue;
+        };
         // full box (4) + entry count (4) + first entry: size (4) + format (4)
         if slice(data, stsd.0 + 12, 4) != Some(b"CTMD") {
             continue;
         }
         let stsz = child(data, stbl, b"stsz")?;
         let fixed = be_u32(data, stsz.0 + 4)?;
-        let size = if fixed != 0 { fixed } else { be_u32(data, stsz.0 + 12)? } as usize;
+        let size = if fixed != 0 {
+            fixed
+        } else {
+            be_u32(data, stsz.0 + 12)?
+        } as usize;
         let off = if let Some(stco) = child(data, stbl, b"stco") {
             be_u32(data, stco.0 + 8)? as usize
         } else {
@@ -504,7 +517,9 @@ fn read_ctmd<'a>(data: &'a [u8], off: usize, size: usize, meta: &mut Meta<'a>) {
     let end = off.saturating_add(size).min(data.len());
     let mut pos = off;
     while pos + 12 <= end {
-        let (Some(rsize), Some(rtype)) = (le.u32(data, pos), le.u16(data, pos + 4)) else { break };
+        let (Some(rsize), Some(rtype)) = (le.u32(data, pos), le.u16(data, pos + 4)) else {
+            break;
+        };
         let rsize = rsize as usize;
         if rsize < 12 || pos + rsize > end {
             break;
@@ -513,21 +528,23 @@ fn read_ctmd<'a>(data: &'a [u8], off: usize, size: usize, meta: &mut Meta<'a>) {
             let rend = pos + rsize;
             let mut p = pos + 12;
             while p + 8 < rend {
-                let (Some(len), Some(tag)) = (le.u32(data, p), le.u32(data, p + 4)) else { break };
+                let (Some(len), Some(tag)) = (le.u32(data, p), le.u32(data, p + 4)) else {
+                    break;
+                };
                 let len = len as usize;
                 if len < 8 || p + len > rend || !(tag == 0x8769 || tag == 0x927c) {
                     break;
                 }
-                if tag == 0x927c {
-                    if let Some((tiff, ifd_pos)) = Tiff::from_header(data, p + 8) {
-                        meta.extra_makernotes.push(MakerNote {
-                            data,
-                            start: p + 8,
-                            len: len - 8,
-                            parent: tiff,
-                            preset_ifd: Some(ifd_pos),
-                        });
-                    }
+                if tag == 0x927c
+                    && let Some((tiff, ifd_pos)) = Tiff::from_header(data, p + 8)
+                {
+                    meta.extra_makernotes.push(MakerNote {
+                        data,
+                        start: p + 8,
+                        len: len - 8,
+                        parent: tiff,
+                        preset_ifd: Some(ifd_pos),
+                    });
                 }
                 p += len;
             }

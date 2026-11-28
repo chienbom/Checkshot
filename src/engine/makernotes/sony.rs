@@ -42,7 +42,10 @@ pub fn decode(mn: &MakerNote<'_>, cam: &CameraCtx<'_>) -> Findings {
         || hdr.starts_with(b"VHAB     \0")
     {
         mn.start + 12
-    } else if hdr.starts_with(b"SONY PI\0") || hdr.starts_with(b"PREMI\0") || hdr.starts_with(b"SONY PIC\0") {
+    } else if hdr.starts_with(b"SONY PI\0")
+        || hdr.starts_with(b"PREMI\0")
+        || hdr.starts_with(b"SONY PIC\0")
+    {
         f.missing_reason =
             Some("Máy compact Sony đời cũ không ghi số lần chụp vào file ảnh.".into());
         return f;
@@ -61,12 +64,11 @@ pub fn decode(mn: &MakerNote<'_>, cam: &CameraCtx<'_>) -> Findings {
         tag_9050(&mut f, raw, model, cam.software);
     }
 
-    if f.counters.is_empty() {
-        if let Some(e) = ifd.get(0x0020) {
-            if let Some(raw) = tiff.bytes(e) {
-                tag_0020(&mut f, raw, e.count, endian, model);
-            }
-        }
+    if f.counters.is_empty()
+        && let Some(e) = ifd.get(0x0020)
+        && let Some(raw) = tiff.bytes(e)
+    {
+        tag_0020(&mut f, raw, e.count, endian, model);
     }
 
     if f.counters.iter().any(|c| c.kind == CounterKind::Total) {
@@ -87,7 +89,11 @@ pub fn decode(mn: &MakerNote<'_>, cam: &CameraCtx<'_>) -> Findings {
 
 fn tag_9050(f: &mut Findings, raw: &[u8], model: &str, software: &str) {
     let d = decipher(raw);
-    let u24 = |off: usize| Endian::Little.u32(&d, off).map(|v| (v & 0x00ff_ffff) as u64);
+    let u24 = |off: usize| {
+        Endian::Little
+            .u32(&d, off)
+            .map(|v| (v & 0x00ff_ffff) as u64)
+    };
     let u32 = |off: usize| Endian::Little.u32(&d, off).map(u64::from);
     let byte = |off: usize| d.get(off).copied().unwrap_or(0);
 
@@ -115,7 +121,10 @@ fn tag_9050(f: &mut Findings, raw: &[u8], model: &str, software: &str) {
         }
         let sc3 = if re(r"^(ILCE-(5100|QX1)|ILCA-(68|77M2))", model) {
             Some(0x01a0)
-        } else if re(r"^(SLT-A(58|99V?)|HV|NEX-(3N|5R|5T|6|VG900|VG30E)|ILCE-([35]000|3500))\b", model) {
+        } else if re(
+            r"^(SLT-A(58|99V?)|HV|NEX-(3N|5R|5T|6|VG900|VG30E)|ILCE-([35]000|3500))\b",
+            model,
+        ) {
             Some(0x01aa)
         } else if re(r"^(SLT-A(37|57|65|77)V?|Lunar|NEX-(F3|5N|7|VG20E))", model) {
             Some(0x01bd)
@@ -123,7 +132,11 @@ fn tag_9050(f: &mut Findings, raw: &[u8], model: &str, software: &str) {
             None
         };
         if let Some(off) = sc3 {
-            secondary(f, u32(off), &format!("Sony 0x9050a @0x{off:04X} (ShutterCount3)"));
+            secondary(
+                f,
+                u32(off),
+                &format!("Sony 0x9050a @0x{off:04X} (ShutterCount3)"),
+            );
         }
     } else if re(
         r"^(ILCE-(6100A?|6300|6400A?|6500|6600|7C|7M3|7RM2|7RM3A?|7RM4A?|7SM2|9|9M2)|ILCA-99M2|ZV-E10)\b",
@@ -148,13 +161,18 @@ fn tag_9050(f: &mut Findings, raw: &[u8], model: &str, software: &str) {
             if re(r"^(ILCE-(7M3|7RM3A?))", model) {
                 secondary(f, u24(0x0052), "Sony 0x9050b @0x0052 (ShutterCount2)");
             }
-            if !re(r"^(ILCA-99M2|ILCE-(6100|6400|6600|7C|7M3|7RM3A?|7RM4A?|9M2)|ZV-E10)", model)
-                && !a9_new_fw
+            if !re(
+                r"^(ILCA-99M2|ILCE-(6100|6400|6600|7C|7M3|7RM3A?|7RM4A?|9M2)|ZV-E10)",
+                model,
+            ) && !a9_new_fw
             {
                 secondary(f, u24(0x0058), "Sony 0x9050b @0x0058 (ShutterCount2)");
             }
         }
-        let sc3 = if re(r"^(ILCE-(6100A?|6400A?|6600|7C|7M3|7RM3A?|7RM4A?|9|9M2)|ZV-E10)\b", model) {
+        let sc3 = if re(
+            r"^(ILCE-(6100A?|6400A?|6600|7C|7M3|7RM3A?|7RM4A?|9|9M2)|ZV-E10)\b",
+            model,
+        ) {
             Some(0x019f)
         } else if re(r"^(ILCE-(7RM2|7SM2))", model) {
             Some(0x01cb)
@@ -164,7 +182,11 @@ fn tag_9050(f: &mut Findings, raw: &[u8], model: &str, software: &str) {
             None
         };
         if let Some(off) = sc3 {
-            secondary(f, u32(off), &format!("Sony 0x9050b @0x{off:04X} (ShutterCount3)"));
+            secondary(
+                f,
+                u32(off),
+                &format!("Sony 0x9050b @0x{off:04X} (ShutterCount3)"),
+            );
         }
     } else if re(r"^(ILCE-(1\b|7M4|7RM5|7SM3)|ILME-FX3)", model) {
         // ---- Tag9050c: from mid-2020 ------------------------------------
@@ -185,28 +207,33 @@ fn tag_9050(f: &mut Findings, raw: &[u8], model: &str, software: &str) {
         || (re(r"^(ILCE-(1M2|7M5|7RM6))", model) && raw.starts_with(&[0, 0, 0, 0, 0]))
     {
         // ---- Tag9050d: 2023+ models ------------------------------------
-        if re(r"^(ILCE-(1M2|6700|7CM2|7CR|7M5|7RM6)|ILME-FX2)", model) {
-            if let Some(v) = u24(0x000a).filter(|&v| v > 0) {
-                f.push(
-                    CounterKind::Mechanical,
-                    "Số lần chụp màn trập cơ",
-                    v,
-                    "Sony 0x9050d @0x000A (ShutterCount)".into(),
-                    Confidence::High,
-                );
-                f.notes.push(
-                    "Model này chỉ ghi số lần nhả màn trập cơ; chụp điện tử (Silent) không \
+        if re(r"^(ILCE-(1M2|6700|7CM2|7CR|7M5|7RM6)|ILME-FX2)", model)
+            && let Some(v) = u24(0x000a).filter(|&v| v > 0)
+        {
+            f.push(
+                CounterKind::Mechanical,
+                "Số lần chụp màn trập cơ",
+                v,
+                "Sony 0x9050d @0x000A (ShutterCount)".into(),
+                Confidence::High,
+            );
+            f.notes.push(
+                "Model này chỉ ghi số lần nhả màn trập cơ; chụp điện tử (Silent) không \
                      được đếm."
-                        .into(),
-                );
-            }
+                    .into(),
+            );
         }
     }
 }
 
 fn secondary(f: &mut Findings, v: Option<u64>, src: &str) {
     if let Some(v) = v.filter(|&v| v > 0) {
-        let n = f.counters.iter().filter(|c| c.kind == CounterKind::Secondary).count() + 2;
+        let n = f
+            .counters
+            .iter()
+            .filter(|c| c.kind == CounterKind::Secondary)
+            .count()
+            + 2;
         f.push(
             CounterKind::Secondary,
             &format!("Bộ đếm phụ #{n}"),
@@ -220,24 +247,27 @@ fn secondary(f: &mut Findings, v: Option<u64>, src: &str) {
 /// Tag 0x0020: FocusInfo (A230..A900) or MoreInfo (A450/A500/A550 and others).
 fn tag_0020(f: &mut Findings, raw: &[u8], count: u32, endian: Endian, model: &str) {
     if count == 19154 || count == 19148 {
-        if re(r"^DSLR-A(230|290|330|380|390|850|900)$", model) {
-            if let Some(v) = endian.u32(raw, 0x0846).map(|v| (v & 0x00ff_ffff) as u64) {
-                if v > 0 {
-                    f.push(
-                        CounterKind::Total,
-                        TOTAL_LABEL,
-                        v,
-                        "Sony FocusInfo 0x0846 (ShutterCount)".into(),
-                        Confidence::High,
-                    );
-                }
-            }
+        if re(r"^DSLR-A(230|290|330|380|390|850|900)$", model)
+            && let Some(v) = endian.u32(raw, 0x0846).map(|v| (v & 0x00ff_ffff) as u64)
+            && v > 0
+        {
+            f.push(
+                CounterKind::Total,
+                TOTAL_LABEL,
+                v,
+                "Sony FocusInfo 0x0846 (ShutterCount)".into(),
+                Confidence::High,
+            );
         }
         return;
     }
     // MoreInfo index: u16 count, u16 total length, then (u16 tag, u16 offset) pairs.
-    let Some(num) = endian.u16(raw, 0) else { return };
-    let Some(len) = endian.u16(raw, 2) else { return };
+    let Some(num) = endian.u16(raw, 0) else {
+        return;
+    };
+    let Some(len) = endian.u16(raw, 2) else {
+        return;
+    };
     let num = num as usize;
     if num > 50 || raw.len() < 4 + num * 4 {
         return;
@@ -254,8 +284,16 @@ fn tag_0020(f: &mut Findings, raw: &[u8], count: u32, endian: Endian, model: &st
         }
     }
     let Some(start) = block_0201 else { return };
-    let end = offsets.iter().copied().filter(|&o| o > start).min().unwrap_or(len).min(len);
-    let Some(block) = raw.get(start..end) else { return };
+    let end = offsets
+        .iter()
+        .copied()
+        .filter(|&o| o > start)
+        .min()
+        .unwrap_or(len)
+        .min(len);
+    let Some(block) = raw.get(start..end) else {
+        return;
+    };
     let rd = |off: usize| endian.u32(block, off).map(|v| (v & 0x00ff_ffff) as u64);
     let small = re(r"^DSLR-A(450|500|550)$", model);
     let (sc_off, src) = if small {
@@ -264,18 +302,22 @@ fn tag_0020(f: &mut Findings, raw: &[u8], count: u32, endian: Endian, model: &st
         (0x0125, "Sony MoreInfo0201 0x0125 (ShutterCount)")
     };
     if let Some(v) = rd(sc_off).filter(|&v| v > 0) {
-        f.push(CounterKind::Total, TOTAL_LABEL, v, src.into(), Confidence::High);
+        f.push(
+            CounterKind::Total,
+            TOTAL_LABEL,
+            v,
+            src.into(),
+            Confidence::High,
+        );
     }
-    if !small {
-        if let Some(v) = rd(0x011b).filter(|&v| v > 0) {
-            f.push(
-                CounterKind::ImageCount,
-                "Số ảnh đã chụp (ImageCount)",
-                v,
-                "Sony MoreInfo0201 0x011B (ImageCount)".into(),
-                Confidence::Medium,
-            );
-        }
+    if !small && let Some(v) = rd(0x011b).filter(|&v| v > 0) {
+        f.push(
+            CounterKind::ImageCount,
+            "Số ảnh đã chụp (ImageCount)",
+            v,
+            "Sony MoreInfo0201 0x011B (ImageCount)".into(),
+            Confidence::Medium,
+        );
     }
 }
 

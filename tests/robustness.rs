@@ -50,7 +50,9 @@ fn truncated_and_corrupted_samples_never_panic() {
     let mut rng = Rng(42);
     for entry in std::fs::read_dir(dir).expect("read samples dir").flatten() {
         let path = entry.path();
-        let Ok(data) = std::fs::read(&path) else { continue };
+        let Ok(data) = std::fs::read(&path) else {
+            continue;
+        };
         let name = path.file_name().unwrap().to_string_lossy().to_string();
         // Only the first few MB contain metadata; keep the test fast.
         let head = &data[..data.len().min(4 << 20)];

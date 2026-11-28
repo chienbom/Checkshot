@@ -80,31 +80,50 @@ pub fn decode(mns: &[MakerNote<'_>], cam: &CameraCtx<'_>) -> Findings {
     f.lens = src.string(0x0095);
 
     // ---- FileInfo (0x0093), entry 1 (byte offset 2) ------------------------
-    if let Some((fi, endian)) = src.find(0x0093).and_then(|(t, e)| Some((t.bytes(&e)?, t.endian))) {
+    if let Some((fi, endian)) = src
+        .find(0x0093)
+        .and_then(|(t, e)| Some((t.bytes(&e)?, t.endian)))
+    {
         let is_file_number_model = re(r"\b(20D|350D|REBEL XT|Kiss Digital N)\b", model)
             || re(r"\b(30D|400D|REBEL XTi|Kiss Digital X|K236)\b", model);
-        if !is_file_number_model {
-            if let Some(v) = endian.u32(fi, 2) {
-                if endian == Endian::Big && re(r"\b1DS?$", model) {
-                    push(&mut f, v as u64, "Canon FileInfo [1] (ShutterCount)", Confidence::High);
-                } else if re(r"\b1Ds? Mark II\b", model) {
-                    let v = (v >> 16) | ((v & 0xffff) << 16);
-                    push(&mut f, v as u64, "Canon FileInfo [1] (ShutterCount)", Confidence::Medium);
-                    f.notes.push(
-                        "Có báo cáo cho thấy giá trị này có thể thay đổi khi nạp file cài đặt \
+        if !is_file_number_model && let Some(v) = endian.u32(fi, 2) {
+            if endian == Endian::Big && re(r"\b1DS?$", model) {
+                push(
+                    &mut f,
+                    v as u64,
+                    "Canon FileInfo [1] (ShutterCount)",
+                    Confidence::High,
+                );
+            } else if re(r"\b1Ds? Mark II\b", model) {
+                let v = (v >> 16) | ((v & 0xffff) << 16);
+                push(
+                    &mut f,
+                    v as u64,
+                    "Canon FileInfo [1] (ShutterCount)",
+                    Confidence::Medium,
+                );
+                f.notes.push(
+                    "Có báo cáo cho thấy giá trị này có thể thay đổi khi nạp file cài đặt \
                          trên 1Ds Mark II."
-                            .into(),
-                    );
-                }
+                        .into(),
+                );
             }
         }
     }
 
     // ---- CameraInfo (0x000D) ---------------------------------------------
-    if let Some((tiff, e)) = src.find(0x000d) {
-        if let Some(ci) = tiff.bytes(&e) {
-            camera_info(&mut f, ci, e.count, tiff.endian, model, fw.as_deref(), cam.kind);
-        }
+    if let Some((tiff, e)) = src.find(0x000d)
+        && let Some(ci) = tiff.bytes(&e)
+    {
+        camera_info(
+            &mut f,
+            ci,
+            e.count,
+            tiff.endian,
+            model,
+            fw.as_deref(),
+            cam.kind,
+        );
     }
 
     if f.counters.is_empty() {
@@ -133,7 +152,12 @@ fn camera_info(
 
     if re(r"\b1Ds? Mark III$", model) {
         if let Some(v) = rd(0x176) {
-            push(f, v + 1, "Canon CameraInfo1DmkIII 0x0176 (ShutterCount)", Confidence::Low);
+            push(
+                f,
+                v + 1,
+                "Canon CameraInfo1DmkIII 0x0176 (ShutterCount)",
+                Confidence::Low,
+            );
             f.notes.push(
                 "Theo tài liệu ExifTool, giá trị này có thể chỉ đúng với một số máy 1D Mark III \
                  (kể cả khi cùng firmware)."
@@ -142,7 +166,12 @@ fn camera_info(
         }
     } else if re(r"\bEOS R3$", model) && block_4608 && ci.starts_with(&[0xbb, 0xcc]) {
         if let Some(v) = rd(0x0fa9).filter(|&v| valid(v)) {
-            push(f, v, "Canon CameraInfoR3 0x0FA9 (ShutterCount)", Confidence::Medium);
+            push(
+                f,
+                v,
+                "Canon CameraInfoR3 0x0FA9 (ShutterCount)",
+                Confidence::Medium,
+            );
             f.notes.push(
                 "EOS R3: vị trí dữ liệu được xác định bằng thống kê, chưa đối chiếu chính thức \
                  với số hiển thị trên máy."
@@ -153,15 +182,24 @@ fn camera_info(
         // No known shutter counter for these models.
     } else if re(r"\bEOS R[56]$", model) {
         if let Some(v) = rd(0x0af1) {
-            push(f, v, "Canon CameraInfoR6 0x0AF1 (ShutterCount)", Confidence::High);
+            push(
+                f,
+                v,
+                "Canon CameraInfoR6 0x0AF1 (ShutterCount)",
+                Confidence::High,
+            );
         }
     } else if re(r"\bEOS (R6m2|R8|R50)$", model) {
         if let Some(v) = rd(0x0d29) {
-            push(f, v, "Canon CameraInfoR6m2 0x0D29 (ShutterCount)", Confidence::High);
+            push(
+                f,
+                v,
+                "Canon CameraInfoR6m2 0x0D29 (ShutterCount)",
+                Confidence::High,
+            );
             if re(r"\bEOS (R8|R50)$", model) {
                 f.notes.push(
-                    "R8/R50 không có màn trập cơ hoàn toàn: số này đếm chụp điện tử + EFCS."
-                        .into(),
+                    "R8/R50 không có màn trập cơ hoàn toàn: số này đếm chụp điện tử + EFCS.".into(),
                 );
             }
         }
@@ -169,14 +207,23 @@ fn camera_info(
         // No known shutter counter.
     } else if re(r"\bEOS R(7|10)$", model) && block_4608 && ci.starts_with(&[0xbb, 0xcc]) {
         if let Some(v) = rd(0x0c93).filter(|&v| valid(v)) {
-            let conf = if v > 65535 { Confidence::Medium } else { Confidence::High };
+            let conf = if v > 65535 {
+                Confidence::Medium
+            } else {
+                Confidence::High
+            };
             push(f, v, "Canon CameraInfoR7 0x0C93 (ShutterCount)", conf);
         }
     } else if re(r"\bEOS R50 V$", model) {
         // No known shutter counter.
     } else if re(r"\bEOS R100$", model) && block_4608 && ci.starts_with(&[0xbb, 0xbb]) {
         if let Some(v) = rd(0x0acf).filter(|&v| valid(v)) {
-            push(f, v, "Canon CameraInfoR100 0x0ACF (ShutterCount)", Confidence::High);
+            push(
+                f,
+                v,
+                "Canon CameraInfoR100 0x0ACF (ShutterCount)",
+                Confidence::High,
+            );
             f.notes.push(
                 "R100 không có màn trập cơ hoàn toàn: số này đếm chụp điện tử + EFCS.".into(),
             );
@@ -186,12 +233,22 @@ fn camera_info(
         match fw {
             Some("1.0.1") => {
                 if let Some(v) = rd(0x095c) {
-                    push(f, v, "Canon CameraInfoRP 0x095C (ShutterCount)", Confidence::High);
+                    push(
+                        f,
+                        v,
+                        "Canon CameraInfoRP 0x095C (ShutterCount)",
+                        Confidence::High,
+                    );
                 }
             }
             Some(ver) if ver >= "1.6.0" => {
                 if let Some(v) = rd(0x0960) {
-                    push(f, v, "Canon CameraInfoRP 0x0960 (ShutterCount)", Confidence::High);
+                    push(
+                        f,
+                        v,
+                        "Canon CameraInfoRP 0x0960 (ShutterCount)",
+                        Confidence::High,
+                    );
                 }
             }
             _ => {
@@ -213,8 +270,12 @@ fn camera_info(
         }
     }
 
-    if f.counters.iter().any(|c| c.source.contains("CameraInfoR") || c.source.contains("G5XII")) {
-        f.notes.push("Số này gồm cả chụp bằng màn trập cơ và màn trập điện tử.".into());
+    if f.counters
+        .iter()
+        .any(|c| c.source.contains("CameraInfoR") || c.source.contains("G5XII"))
+    {
+        f.notes
+            .push("Số này gồm cả chụp bằng màn trập cơ và màn trập điện tử.".into());
     }
 }
 
@@ -266,8 +327,14 @@ mod tests {
 
     #[test]
     fn version() {
-        assert_eq!(extract_version("Firmware Version 1.6.0").as_deref(), Some("1.6.0"));
-        assert_eq!(extract_version("Firmware 1.10.2 x").as_deref(), Some("1.10.2"));
+        assert_eq!(
+            extract_version("Firmware Version 1.6.0").as_deref(),
+            Some("1.6.0")
+        );
+        assert_eq!(
+            extract_version("Firmware 1.10.2 x").as_deref(),
+            Some("1.10.2")
+        );
         assert_eq!(extract_version("1.0"), None);
     }
 

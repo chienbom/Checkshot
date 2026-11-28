@@ -1,0 +1,110 @@
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: checkshot-windows-x64.zip
+          - name: macOS (Apple Silicon)
+            os: macos-latest
+            target: aarch64-apple-darwin
+            archive: checkshot-macos-arm64.zip
+          - name: macOS (Intel)
+            os: macos-latest
+            target: x86_64-apple-darwin
+            archive: checkshot-macos-x64.zip
+          - name: Linux x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: checkshot-linux-x64.tar.gz
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Test
+        # (cross-compiled Intel macOS binaries are not run on the ARM runner)
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: cargo test --release --target ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = "target/${{ matrix.target }}/release"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "$dir/checkshot.exe", "$dir/checkshot-cli.exe", README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath "${{ matrix.archive }}"
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          dir=target/${{ matrix.target }}/release
+          app=dist/Checkshot.app
+          mkdir -p "$app/Contents/MacOS"
+          cp "$dir/checkshot" "$app/Contents/MacOS/checkshot"
+          cp "$dir/checkshot-cli" dist/
+          cp README.md dist/
+          cat > "$app/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Checkshot</string>
+            <key>CFBundleDisplayName</key><string>Checkshot</string>
+            <key>CFBundleIdentifier</key><string>vn.checkshot.app</string>
+            <key>CFBundleExecutable</key><string>checkshot</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+          (cd dist && zip -r -y "../${{ matrix.archive }}" .)
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dir=target/${{ matrix.target }}/release
+          mkdir -p dist
+          cp "$dir/checkshot" "$dir/checkshot-cli" README.md dist/
+          tar -czf "${{ matrix.archive }}" -C dist .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: ${{ matrix.archive }}
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.archive }}

@@ -144,7 +144,9 @@ fn print_json(reports: &[Report]) {
             opt(&r.firmware),
             opt(&r.lens),
             opt(&r.captured),
-            r.shutter_count().map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
+            r.shutter_count()
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "null".into()),
             counters.join(","),
             esc(&r.message),
             if i + 1 < reports.len() { "," } else { "" }

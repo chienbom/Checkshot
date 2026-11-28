@@ -20,9 +20,8 @@ pub fn decode(mn: &MakerNote<'_>, _cam: &CameraCtx<'_>) -> Findings {
         // Embedded TIFF header at +10.
         Tiff::from_header(mn.data, mn.start + 10)
     } else if hdr.starts_with(b"Nikon\0\x01") {
-        f.missing_reason = Some(
-            "Máy Nikon đời cũ (định dạng MakerNote Type 2) không ghi số lần chụp.".into(),
-        );
+        f.missing_reason =
+            Some("Máy Nikon đời cũ (định dạng MakerNote Type 2) không ghi số lần chụp.".into());
         return f;
     } else {
         // Header-less maker notes (very old models such as the D1).
@@ -58,54 +57,56 @@ pub fn decode(mn: &MakerNote<'_>, _cam: &CameraCtx<'_>) -> Findings {
         );
     }
 
-    if let Some(v) = tiff.tag_uint(&ifd, 0x00a7) {
-        if v != NA && v > 0 {
-            f.push(
-                CounterKind::Total,
-                "Tổng số lần chụp (cơ + điện tử)",
-                v,
-                "Nikon MakerNote 0x00A7 (ShutterCount)".into(),
-                Confidence::High,
-            );
-        }
+    if let Some(v) = tiff.tag_uint(&ifd, 0x00a7)
+        && v != NA
+        && v > 0
+    {
+        f.push(
+            CounterKind::Total,
+            "Tổng số lần chụp (cơ + điện tử)",
+            v,
+            "Nikon MakerNote 0x00A7 (ShutterCount)".into(),
+            Confidence::High,
+        );
     }
-    if let Some(v) = tiff.tag_uint(&ifd, 0x0037) {
-        if v != NA && v > 0 {
-            f.push(
-                CounterKind::Mechanical,
-                "Số lần chụp màn trập cơ",
-                v,
-                "Nikon MakerNote 0x0037 (MechanicalShutterCount)".into(),
-                Confidence::High,
-            );
-        }
+    if let Some(v) = tiff.tag_uint(&ifd, 0x0037)
+        && v != NA
+        && v > 0
+    {
+        f.push(
+            CounterKind::Mechanical,
+            "Số lần chụp màn trập cơ",
+            v,
+            "Nikon MakerNote 0x0037 (MechanicalShutterCount)".into(),
+            Confidence::High,
+        );
     }
     // D2X/D2Hs/D200 also store image/deleted-image counts (their sum = ShutterCount).
-    if let (Some(img), Some(del)) = (tiff.tag_uint(&ifd, 0x00a5), tiff.tag_uint(&ifd, 0x00a6)) {
-        if img > 0 && img != NA {
+    if let (Some(img), Some(del)) = (tiff.tag_uint(&ifd, 0x00a5), tiff.tag_uint(&ifd, 0x00a6))
+        && img > 0
+        && img != NA
+    {
+        f.push(
+            CounterKind::ImageCount,
+            "Số ảnh đã lưu",
+            img,
+            "Nikon MakerNote 0x00A5 (ImageCount)".into(),
+            Confidence::High,
+        );
+        if del != NA {
             f.push(
-                CounterKind::ImageCount,
-                "Số ảnh đã lưu",
-                img,
-                "Nikon MakerNote 0x00A5 (ImageCount)".into(),
+                CounterKind::Secondary,
+                "Số ảnh đã xóa",
+                del,
+                "Nikon MakerNote 0x00A6 (DeletedImageCount)".into(),
                 Confidence::High,
             );
-            if del != NA {
-                f.push(
-                    CounterKind::Secondary,
-                    "Số ảnh đã xóa",
-                    del,
-                    "Nikon MakerNote 0x00A6 (DeletedImageCount)".into(),
-                    Confidence::High,
-                );
-            }
         }
     }
 
     if f.counters.iter().any(|c| c.kind == CounterKind::Total) {
-        f.notes.push(
-            "Với máy có màn trập điện tử, số này gồm cả lần chụp điện tử (Silent).".into(),
-        );
+        f.notes
+            .push("Với máy có màn trập điện tử, số này gồm cả lần chụp điện tử (Silent).".into());
     } else {
         f.missing_reason = Some(
             "File không chứa bộ đếm shutter. Một số dòng Nikon (Coolpix, Nikon 1…) không ghi số \

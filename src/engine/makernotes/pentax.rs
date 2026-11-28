@@ -19,9 +19,17 @@ pub fn decode(mn: &MakerNote<'_>, _cam: &CameraCtx<'_>) -> Findings {
         // "AOC\0" + byte order ("MM"/"II", or blanks) ; offsets relative to parent TIFF
         (mn.start + 6, mn.parent.base, Endian::from_marker(&hdr[4..]))
     } else if hdr.starts_with(b"PENTAX \0") || hdr.starts_with(b"SAMSUNG\0") {
-        (mn.start + 10, mn.start as i64, Endian::from_marker(&hdr[8..]))
+        (
+            mn.start + 10,
+            mn.start as i64,
+            Endian::from_marker(&hdr[8..]),
+        )
     } else if hdr.starts_with(b"RICOH\0") {
-        (mn.start + 8, mn.start as i64, Endian::from_marker(&hdr[6..]))
+        (
+            mn.start + 8,
+            mn.start as i64,
+            Endian::from_marker(&hdr[6..]),
+        )
     } else {
         (mn.start, mn.parent.base, None)
     };
@@ -37,24 +45,23 @@ pub fn decode(mn: &MakerNote<'_>, _cam: &CameraCtx<'_>) -> Findings {
     let date = tiff.tag_bytes(&ifd, 0x0006);
     let time = tiff.tag_bytes(&ifd, 0x0007);
     let raw = tiff.tag_bytes(&ifd, 0x005d);
-    if let (Some(date), Some(time), Some(raw)) = (date, time, raw) {
-        if let Some(v) = decrypt(raw, date, time) {
-            if v > 0 {
-                f.push(
-                    CounterKind::Total,
-                    "Tổng số lần chụp",
-                    v as u64,
-                    "Pentax MakerNote 0x005D (ShutterCount, giải mã bằng Date/Time)".into(),
-                    Confidence::High,
-                );
-                f.notes.push(
-                    "Bộ đếm Pentax không tính các lần nhả màn trập khi Live View/quay phim và có \
+    if let (Some(date), Some(time), Some(raw)) = (date, time, raw)
+        && let Some(v) = decrypt(raw, date, time)
+        && v > 0
+    {
+        f.push(
+            CounterKind::Total,
+            "Tổng số lần chụp",
+            v as u64,
+            "Pentax MakerNote 0x005D (ShutterCount, giải mã bằng Date/Time)".into(),
+            Confidence::High,
+        );
+        f.notes.push(
+            "Bộ đếm Pentax không tính các lần nhả màn trập khi Live View/quay phim và có \
                      thể bị đặt lại khi bảo hành/sửa chữa. Máy mới có thể đã có sẵn vài chục \
                      lần chụp thử tại nhà máy."
-                        .into(),
-                );
-            }
-        }
+                .into(),
+        );
     }
     if f.counters.is_empty() {
         f.missing_reason = Some(

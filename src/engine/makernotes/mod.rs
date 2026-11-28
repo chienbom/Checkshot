@@ -105,10 +105,17 @@ impl Brand {
             Brand::Pentax
         } else if m.starts_with("RICOH") {
             // Pentax bodies made after 2013 report "RICOH IMAGING COMPANY, LTD.".
-            if model_u.starts_with("PENTAX") { Brand::Pentax } else { Brand::Ricoh }
+            if model_u.starts_with("PENTAX") {
+                Brand::Pentax
+            } else {
+                Brand::Ricoh
+            }
         } else if m.starts_with("FUJI") {
             Brand::Fujifilm
-        } else if m.starts_with("OLYMPUS") || m.starts_with("OM DIGITAL") || m.starts_with("OM SYSTEM") {
+        } else if m.starts_with("OLYMPUS")
+            || m.starts_with("OM DIGITAL")
+            || m.starts_with("OM SYSTEM")
+        {
             Brand::Olympus
         } else if m.starts_with("PANASONIC") {
             Brand::Panasonic
